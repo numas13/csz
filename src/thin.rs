@@ -779,7 +779,10 @@ impl Iterator for Chars<'_> {
 mod tests {
     use super::*;
 
-    use std::{format, string::ToString};
+    use std::{
+        format,
+        string::{String, ToString},
+    };
 
     use crate::cstr;
 
@@ -806,57 +809,17 @@ mod tests {
 
     #[test]
     fn chars() {
-        let s = cstr!("\u{40}\u{0440}\u{10040}");
-        let mut chars = s.chars();
-        assert_eq!(chars.next(), Some('@'));
-        assert_eq!(chars.next(), Some('р'));
-        assert_eq!(chars.next(), Some('𐁀'));
-        assert_eq!(chars.next(), None);
-    }
-
-    #[test]
-    fn chars_invalid() {
-        fn chars(slice: &[u8]) -> Chars<'_> {
-            CStrThin::from_bytes_with_nul(slice).unwrap().chars()
+        fn to_string_lossy(s: &[u8]) -> String {
+            CStrThin::from_bytes_with_nul(s).unwrap().chars().collect()
         }
 
-        let mut it = chars(b"1\x802\xff3\0");
-        assert_eq!(it.next(), Some('1'));
-        assert_eq!(it.next(), Some(char::REPLACEMENT_CHARACTER));
-        assert_eq!(it.next(), Some('2'));
-        assert_eq!(it.next(), Some(char::REPLACEMENT_CHARACTER));
-        assert_eq!(it.next(), Some('3'));
-        assert_eq!(it.next(), None);
-
-        let mut it = chars(b"1\xc0\x402\0");
-        assert_eq!(it.next(), Some('1'));
-        assert_eq!(it.next(), Some(char::REPLACEMENT_CHARACTER));
-        assert_eq!(it.next(), Some('2'));
-        assert_eq!(it.next(), None);
-
-        let mut it = chars(b"1\xe0\x80\xff2\0");
-        assert_eq!(it.next(), Some('1'));
-        assert_eq!(it.next(), Some(char::REPLACEMENT_CHARACTER));
-        assert_eq!(it.next(), Some('2'));
-        assert_eq!(it.next(), None);
-
-        let mut it = chars(b"1\xe0\x10\x802\0");
-        assert_eq!(it.next(), Some('1'));
-        assert_eq!(it.next(), Some(char::REPLACEMENT_CHARACTER));
-        assert_eq!(it.next(), Some('2'));
-        assert_eq!(it.next(), None);
-
-        let mut it = chars(b"1\xf0\x80\x80\x7f2\0");
-        assert_eq!(it.next(), Some('1'));
-        assert_eq!(it.next(), Some(char::REPLACEMENT_CHARACTER));
-        assert_eq!(it.next(), Some('2'));
-        assert_eq!(it.next(), None);
-
-        let mut it = chars(b"1\xf0\x0f\x80\x802\0");
-        assert_eq!(it.next(), Some('1'));
-        assert_eq!(it.next(), Some(char::REPLACEMENT_CHARACTER));
-        assert_eq!(it.next(), Some('2'));
-        assert_eq!(it.next(), None);
+        assert_eq!(to_string_lossy(b"@\xd1\x80\xf0\x90\x81\x80\0"), "@р𐁀");
+        assert_eq!(to_string_lossy(b"1\x802\xff3\0"), "1�2�3");
+        assert_eq!(to_string_lossy(b"1\xc0\x402\0"), "1�2");
+        assert_eq!(to_string_lossy(b"1\xe0\x80\xff2\0"), "1�2");
+        assert_eq!(to_string_lossy(b"1\xe0\x10\x802\0"), "1�2");
+        assert_eq!(to_string_lossy(b"1\xf0\x80\x80\x7f2\0"), "1�2");
+        assert_eq!(to_string_lossy(b"1\xf0\x0f\x80\x802\0"), "1�2");
     }
 
     #[test]
