@@ -75,6 +75,7 @@ impl<'a> CStrThin<'a> {
     /// let s = unsafe { CStrThin::from_ptr(func_c()) };
     /// assert_eq!(s.to_str(), Ok("hello"));
     /// ```
+    #[inline(always)]
     pub const unsafe fn from_ptr(ptr: *const c_char) -> Self {
         Self {
             ptr: unsafe { NonNull::new_unchecked(ptr.cast_mut()) },
@@ -102,6 +103,7 @@ impl<'a> CStrThin<'a> {
     ///     func_c(cstr!("hello").as_ptr());
     /// }
     /// ```
+    #[inline(always)]
     pub const fn as_ptr(self) -> *const c_char {
         self.ptr.as_ptr()
     }
@@ -119,6 +121,7 @@ impl<'a> CStrThin<'a> {
     /// let s = CStrThin::from_bytes_until_nul(b"123\0").unwrap();
     /// assert!(!s.is_empty());
     /// ```
+    #[inline(always)]
     pub const fn is_empty(self) -> bool {
         unsafe { *self.as_ptr() == NUL }
     }
@@ -135,6 +138,7 @@ impl<'a> CStrThin<'a> {
     /// assert_eq!(bytes.len(), 7);
     /// assert_eq!(s.count_bytes(), 6);
     /// ```
+    #[inline(always)]
     pub fn count_bytes(self) -> usize {
         unsafe { ffi::strlen(self.as_ptr()) }
     }
@@ -149,6 +153,7 @@ impl<'a> CStrThin<'a> {
     /// let bytes = cstr!("hello").bytes();
     /// assert!(bytes.eq(*b"hello"));
     /// ```
+    #[inline(always)]
     pub const fn bytes(self) -> Bytes<'a> {
         Bytes::new(self)
     }
@@ -163,6 +168,7 @@ impl<'a> CStrThin<'a> {
     /// let bytes = cstr!("hello").bytes_with_nul();
     /// assert!(bytes.eq(*b"hello\0"));
     /// ```
+    #[inline(always)]
     pub const fn bytes_with_nul(self) -> BytesWithNul<'a> {
         BytesWithNul::new(self)
     }
@@ -227,6 +233,7 @@ impl<'a> CStrThin<'a> {
     /// assert_eq!(chars.next(), Some('\u{0306}'));
     /// assert_eq!(chars.next(), None);
     /// ```
+    #[inline(always)]
     pub const fn chars(self) -> Chars<'a> {
         Chars::new(self)
     }
@@ -244,6 +251,7 @@ impl<'a> CStrThin<'a> {
     /// let s = CStrThin::from_bytes_until_nul(bytes).unwrap();
     /// assert_eq!(s.to_bytes(), b"123456");
     /// ```
+    #[inline(always)]
     pub fn to_bytes(self) -> &'a [u8] {
         unsafe { slice::from_raw_parts(self.as_ptr().cast(), self.count_bytes()) }
     }
@@ -261,6 +269,7 @@ impl<'a> CStrThin<'a> {
     /// let s = CStrThin::from_bytes_until_nul(bytes).unwrap();
     /// assert_eq!(s.to_bytes_with_nul(), b"123456\0");
     /// ```
+    #[inline(always)]
     pub fn to_bytes_with_nul(self) -> &'a [u8] {
         unsafe { slice::from_raw_parts(self.as_ptr().cast(), self.count_bytes() + 1) }
     }
@@ -280,6 +289,7 @@ impl<'a> CStrThin<'a> {
     /// let s = unsafe { CStrThin::from_bytes_until_nul_unchecked(bytes) };
     /// assert_eq!(s.to_bytes(), b"foo");
     /// ```
+    #[inline(always)]
     pub const unsafe fn from_bytes_until_nul_unchecked(bytes: &'a [u8]) -> Self {
         unsafe { Self::from_ptr(bytes.as_ptr().cast()) }
     }
@@ -311,6 +321,7 @@ impl<'a> CStrThin<'a> {
     }
 
     /// Creates a C string reference from a `c_char` slice with at least one nul byte.
+    #[inline(always)]
     pub fn from_slice_until_nul(bytes: &'a [c_char]) -> Result<Self, NulError> {
         let slice = unsafe { slice::from_raw_parts(bytes.as_ptr().cast(), bytes.len()) };
         Self::from_bytes_until_nul(slice)
@@ -364,6 +375,7 @@ impl<'a> CStrThin<'a> {
     /// let s1: &CStr = s0.to_c_str();
     /// assert_eq!(s1.to_bytes(), b"banana");
     /// ```
+    #[inline(always)]
     pub fn to_c_str(self) -> &'a CStr {
         unsafe { CStr::from_ptr(self.as_ptr()) }
     }
@@ -413,6 +425,7 @@ impl<'a> CStrThin<'a> {
     /// let s2 = cstr!("fooBAR");
     /// assert!(s1.eq_ignore_case(s2));
     /// ```
+    #[inline(always)]
     pub fn eq_ignore_case(self, other: Self) -> bool {
         self.cmp_ignore_case(other).is_eq()
     }
@@ -455,6 +468,7 @@ impl<'a> CStrThin<'a> {
     /// assert!(bananas.contains(cstr!("nana")));
     /// assert!(!bananas.contains(cstr!("apples")));
     /// ```
+    #[inline(always)]
     pub fn contains(self, pat: Self) -> bool {
         self.find(pat).is_some()
     }
@@ -628,6 +642,7 @@ pub struct Bytes<'a> {
 }
 
 impl<'a> Bytes<'a> {
+    #[inline(always)]
     const fn new(s: CStrThin<'a>) -> Self {
         Self {
             ptr: s.as_ptr(),
@@ -660,6 +675,7 @@ pub struct BytesWithNul<'a> {
 }
 
 impl<'a> BytesWithNul<'a> {
+    #[inline(always)]
     const fn new(s: CStrThin<'a>) -> Self {
         Self {
             ptr: s.as_ptr(),
@@ -701,6 +717,7 @@ pub struct Chars<'a> {
 }
 
 impl<'a> Chars<'a> {
+    #[inline(always)]
     const fn new(s: CStrThin<'a>) -> Self {
         Self { bytes: s.bytes() }
     }

@@ -49,6 +49,7 @@ impl<const N: usize> CStrArray<N> {
     /// let s = CStrArray::<64>::new();
     /// assert_eq!(s.to_bytes(), b"")
     /// ```
+    #[inline(always)]
     pub fn new() -> CStrArray<N> {
         let mut bytes = [MaybeUninit::uninit(); N];
         if N > 0 {
@@ -73,6 +74,7 @@ impl<const N: usize> CStrArray<N> {
     /// assert!(s.is_empty());
     /// assert_eq!(s.capacity(), 32);
     /// ```
+    #[inline(always)]
     pub fn new_in_array(array: &mut [c_char; N]) -> &mut CStrArray<N> {
         Self::new_in(unsafe { &mut *(array as *mut _ as *mut [u8; N]) })
     }
@@ -90,6 +92,7 @@ impl<const N: usize> CStrArray<N> {
     /// assert!(s.is_empty());
     /// assert_eq!(s.capacity(), 32);
     /// ```
+    #[inline(always)]
     pub fn new_in(bytes: &mut [u8; N]) -> &mut CStrArray<N> {
         if N > 0 {
             bytes[0] = 0;
@@ -114,6 +117,7 @@ impl<const N: usize> CStrArray<N> {
     /// assert_eq!(s.to_bytes(), b"abc");
     /// assert_eq!(s.capacity(), 16);
     /// ```
+    #[inline(always)]
     pub unsafe fn from_array_unchecked(bytes: &mut [u8; N]) -> &mut CStrArray<N> {
         unsafe { &mut *(bytes as *mut [u8; N] as *mut Self) }
     }
@@ -161,12 +165,14 @@ impl<const N: usize> CStrArray<N> {
     }
 
     /// Returns a C string slice containing the entire C string array.
+    #[inline(always)]
     pub fn as_slice(&self) -> &CStrSlice {
         let bytes = self.bytes.as_ptr() as *const [u8; N];
         unsafe { CStrSlice::from_bytes_unchecked(&*bytes) }
     }
 
     /// Returns a mutable C string slice containing the entire C string array.
+    #[inline(always)]
     pub fn as_slice_mut(&mut self) -> &mut CStrSlice {
         let bytes = self.bytes.as_mut_ptr() as *mut [u8; N];
         unsafe { CStrSlice::from_bytes_unchecked_mut(&mut *bytes) }
