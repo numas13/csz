@@ -30,10 +30,14 @@ use csz::{CStrThin, cstr};
 
 // C code for this function:
 // void work(const char *s) { ... }
-unsafe extern "C" fn work(s: Option<&CStrThin>) {}
+unsafe extern "C" fn work(s: Option<CStrThin>) {
+    if let Some(s) = s {
+        println!("{s}");
+    }
+}
 
-assert_eq!(size_of::<&CStrThin>(), size_of::<*const c_char>());
-assert_eq!(size_of::<Option<&CStrThin>>(), size_of::<*const c_char>());
+assert_eq!(size_of::<CStrThin>(), size_of::<*const c_char>());
+assert_eq!(size_of::<Option<CStrThin>>(), size_of::<*const c_char>());
 
 let data = cstr!("Hello, world!");
 unsafe { work(Some(data)) }

@@ -4,6 +4,9 @@ use crate::CStrThin;
 
 /// Extends [CStr] with extra methods.
 pub trait CStrExt {
+    /// Casts this `CStr` slice to a thin C string reference.
+    fn as_thin(&self) -> CStrThin<'_>;
+
     /// Compares two C strings ignoring case.
     ///
     /// # Examples
@@ -36,7 +39,11 @@ pub trait CStrExt {
 }
 
 impl CStrExt for CStr {
+    fn as_thin(&self) -> CStrThin<'_> {
+        unsafe { CStrThin::from_ptr(self.as_ptr()) }
+    }
+
     fn cmp_ignore_case(&self, other: &CStr) -> Ordering {
-        <&CStrThin>::from(self).cmp_ignore_case(other.into())
+        self.as_thin().cmp_ignore_case(other.as_thin())
     }
 }

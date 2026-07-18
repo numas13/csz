@@ -4,13 +4,17 @@ use core::{
     fmt::{self, Write},
     hash::{Hash, Hasher},
     marker::PhantomData,
-    ptr, slice,
+    ptr::{self, NonNull},
+    slice,
 };
 
 #[cfg(feature = "alloc")]
 use alloc::ffi::CString;
 
-use crate::{ffi, macros::const_assert_size_eq, utils::memchr, NulError};
+use crate::{ffi, macros::const_assert_size_eq, utils::memchr, CStrExt, NulError};
+
+pub(crate) const NUL: c_char = b'\0' as c_char;
+pub(crate) const EMPTY: [c_char; 1] = [NUL];
 
 /// A borrowed C string.
 ///
@@ -28,38 +32,30 @@ use crate::{ffi, macros::const_assert_size_eq, utils::memchr, NulError};
 ///
 /// `CStrThin` can be used to pass C strings to FFI:
 ///
-/// ```no_run
+/// ```
 /// use csz::{CStrThin, cstr};
 ///
-/// extern "C" {
-///     fn func_c(s: Option<&CStrThin>); // same as *const c_char
+/// // same as *const c_char
+/// unsafe extern "C" fn func_c(s: Option<CStrThin>) {
+///     assert_eq!(s.unwrap(), c"hello C");
 /// }
 ///
 /// unsafe {
 ///     func_c(Some(cstr!("hello C")));
 /// }
 /// ```
-///
-/// `CStrThin` can be used to receive C strings from FFI:
-///
-/// ```no_run
-/// use csz::{CStrThin, cstr};
-///
-/// extern "C" fn func(s: Option<&CStrThin>) { // same as *const c_char
-///     match s {
-///         Some(s) => println!("s is {s:?}"),
-///         None => println!("s is null :("),
-///     }
-/// }
-/// ```
+#[derive(Copy, Clone)]
 #[repr(transparent)]
-pub struct CStrThin(c_char);
+pub struct CStrThin<'a> {
+    ptr: NonNull<c_char>,
+    phantom: PhantomData<&'a ()>,
+}
 
 const_assert_size_eq!(c_char, u8);
-const_assert_size_eq!(*const c_char, &CStrThin);
-const_assert_size_eq!(*const c_char, Option<&CStrThin>);
+const_assert_size_eq!(*const c_char, CStrThin);
+const_assert_size_eq!(*const c_char, Option<CStrThin>);
 
-impl CStrThin {
+impl<'a> CStrThin<'a> {
     /// Creates a `CStrThin` reference from a raw C string pointer.
     ///
     /// # Safety
@@ -68,19 +64,22 @@ impl CStrThin {
     ///
     /// # Examples
     ///
-    /// ```no_run
+    /// ```
     /// use core::ffi::c_char;
     /// use csz::{CStrThin, cstr};
     ///
-    /// extern "C" {
-    ///     fn func_c() -> *const c_char;
+    /// unsafe extern "C" fn func_c() -> *const c_char {
+    ///     c"hello".as_ptr()
     /// }
     ///
     /// let s = unsafe { CStrThin::from_ptr(func_c()) };
-    /// assert_eq!(s.to_str().unwrap(), "hello");
+    /// assert_eq!(s.to_str(), Ok("hello"));
     /// ```
-    pub const unsafe fn from_ptr<'a>(ptr: *const c_char) -> &'a CStrThin {
-        unsafe { &*(ptr as *const CStrThin) }
+    pub const unsafe fn from_ptr(ptr: *const c_char) -> Self {
+        Self {
+            ptr: unsafe { NonNull::new_unchecked(ptr.cast_mut()) },
+            phantom: PhantomData,
+        }
     }
 
     /// Returns the inner pointer to this C string.
@@ -90,20 +89,21 @@ impl CStrThin {
     ///
     /// # Examples
     ///
-    /// ```no_run
-    /// use core::ffi::c_char;
+    /// ```
+    /// use core::ffi::{c_char, CStr};
     /// use csz::cstr;
     ///
-    /// extern "C" {
-    ///     fn func_c(s: *const c_char);
+    /// unsafe extern "C" fn func_c(s: *const c_char) {
+    ///     let s = unsafe { CStr::from_ptr(s) };
+    ///     assert_eq!(s, c"hello");
     /// }
     ///
     /// unsafe {
     ///     func_c(cstr!("hello").as_ptr());
     /// }
     /// ```
-    pub const fn as_ptr(&self) -> *const c_char {
-        ptr::addr_of!(self.0)
+    pub const fn as_ptr(self) -> *const c_char {
+        self.ptr.as_ptr()
     }
 
     /// Returns `true` if this C string has a length of 0.
@@ -119,8 +119,8 @@ impl CStrThin {
     /// let s = CStrThin::from_bytes_until_nul(b"123\0").unwrap();
     /// assert!(!s.is_empty());
     /// ```
-    pub fn is_empty(&self) -> bool {
-        self.0 == 0
+    pub const fn is_empty(self) -> bool {
+        unsafe { *self.as_ptr() == NUL }
     }
 
     /// Calculate the length of a C string, excluding the nul terminator.
@@ -135,11 +135,11 @@ impl CStrThin {
     /// assert_eq!(bytes.len(), 7);
     /// assert_eq!(s.count_bytes(), 6);
     /// ```
-    pub fn count_bytes(&self) -> usize {
+    pub fn count_bytes(self) -> usize {
         unsafe { ffi::strlen(self.as_ptr()) }
     }
 
-    /// Iterates over the bytes in this C string, **without** the nul terminator.
+    /// Returns an iterator over bytes of this C string, **without** the nul terminator.
     ///
     /// # Examples
     ///
@@ -149,8 +149,22 @@ impl CStrThin {
     /// let bytes = cstr!("hello").bytes();
     /// assert!(bytes.eq(*b"hello"));
     /// ```
-    pub fn bytes(&self) -> Bytes<'_> {
+    pub const fn bytes(self) -> Bytes<'a> {
         Bytes::new(self)
+    }
+
+    /// Returns an iterator over bytes of this C string, **with** the nul terminator.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use csz::cstr;
+    ///
+    /// let bytes = cstr!("hello").bytes_with_nul();
+    /// assert!(bytes.eq(*b"hello\0"));
+    /// ```
+    pub const fn bytes_with_nul(self) -> BytesWithNul<'a> {
+        BytesWithNul::new(self)
     }
 
     /// Returns an iterator over the chars of this C string.
@@ -213,22 +227,8 @@ impl CStrThin {
     /// assert_eq!(chars.next(), Some('\u{0306}'));
     /// assert_eq!(chars.next(), None);
     /// ```
-    pub fn chars(&self) -> Chars<'_> {
+    pub const fn chars(self) -> Chars<'a> {
         Chars::new(self)
-    }
-
-    /// Iterates over the bytes in this C string, **with** the nul terminator.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use csz::cstr;
-    ///
-    /// let bytes = cstr!("hello").bytes_with_nul();
-    /// assert!(bytes.eq(*b"hello\0"));
-    /// ```
-    pub fn bytes_with_nul(&self) -> BytesWithNul<'_> {
-        BytesWithNul::new(self)
     }
 
     /// Converts this C string to a byte slice **without** nul terminator.
@@ -244,7 +244,7 @@ impl CStrThin {
     /// let s = CStrThin::from_bytes_until_nul(bytes).unwrap();
     /// assert_eq!(s.to_bytes(), b"123456");
     /// ```
-    pub fn to_bytes(&self) -> &[u8] {
+    pub fn to_bytes(self) -> &'a [u8] {
         unsafe { slice::from_raw_parts(self.as_ptr().cast(), self.count_bytes()) }
     }
 
@@ -261,7 +261,7 @@ impl CStrThin {
     /// let s = CStrThin::from_bytes_until_nul(bytes).unwrap();
     /// assert_eq!(s.to_bytes_with_nul(), b"123456\0");
     /// ```
-    pub fn to_bytes_with_nul(&self) -> &[u8] {
+    pub fn to_bytes_with_nul(self) -> &'a [u8] {
         unsafe { slice::from_raw_parts(self.as_ptr().cast(), self.count_bytes() + 1) }
     }
 
@@ -280,14 +280,8 @@ impl CStrThin {
     /// let s = unsafe { CStrThin::from_bytes_until_nul_unchecked(bytes) };
     /// assert_eq!(s.to_bytes(), b"foo");
     /// ```
-    pub const unsafe fn from_bytes_until_nul_unchecked(bytes: &[u8]) -> &CStrThin {
+    pub const unsafe fn from_bytes_until_nul_unchecked(bytes: &'a [u8]) -> Self {
         unsafe { Self::from_ptr(bytes.as_ptr().cast()) }
-    }
-
-    /// Creates a C string reference from a `c_char` slice with at least one nul byte.
-    pub fn from_slice_until_nul(bytes: &[c_char]) -> Result<&CStrThin, NulError> {
-        let slice = unsafe { slice::from_raw_parts(bytes.as_ptr().cast(), bytes.len()) };
-        Self::from_bytes_until_nul(slice)
     }
 
     /// Creates a C string reference from a byte slice with at least one nul byte.
@@ -310,10 +304,16 @@ impl CStrThin {
     /// let bytes = b"hello world";
     /// assert!(CStrThin::from_bytes_until_nul(bytes).is_err());
     /// ```
-    pub fn from_bytes_until_nul(bytes: &[u8]) -> Result<&CStrThin, NulError> {
+    pub fn from_bytes_until_nul(bytes: &'a [u8]) -> Result<Self, NulError> {
         memchr(0, bytes)
             .map(|_| unsafe { Self::from_bytes_until_nul_unchecked(bytes) })
             .ok_or(NulError(()))
+    }
+
+    /// Creates a C string reference from a `c_char` slice with at least one nul byte.
+    pub fn from_slice_until_nul(bytes: &'a [c_char]) -> Result<Self, NulError> {
+        let slice = unsafe { slice::from_raw_parts(bytes.as_ptr().cast(), bytes.len()) };
+        Self::from_bytes_until_nul(slice)
     }
 
     /// Creates a C string reference from a byte slice with exactly one nul terminator.
@@ -345,7 +345,7 @@ impl CStrThin {
     /// let bytes = b"hello\0 world\0";
     /// assert!(CStrThin::from_bytes_with_nul(bytes).is_err());
     /// ```
-    pub fn from_bytes_with_nul(bytes: &[u8]) -> Result<&CStrThin, NulError> {
+    pub fn from_bytes_with_nul(bytes: &'a [u8]) -> Result<Self, NulError> {
         match memchr(b'\0', bytes) {
             Some(index) if index + 1 == bytes.len() => {
                 Ok(unsafe { Self::from_bytes_until_nul_unchecked(bytes) })
@@ -354,17 +354,17 @@ impl CStrThin {
         }
     }
 
-    /// Casts this thin C string reference to a [CStr] slice.
+    /// Converts this thin C string reference to a [CStr] slice.
     ///
     /// ```
     /// use core::ffi::CStr;
     /// use csz::CStrThin;
     ///
     /// let s0 = CStrThin::from_bytes_with_nul(b"banana\0").unwrap();
-    /// let s1: &CStr = s0.as_c_str();
+    /// let s1: &CStr = s0.to_c_str();
     /// assert_eq!(s1.to_bytes(), b"banana");
     /// ```
-    pub fn as_c_str(&self) -> &CStr {
+    pub fn to_c_str(self) -> &'a CStr {
         unsafe { CStr::from_ptr(self.as_ptr()) }
     }
 
@@ -378,27 +378,8 @@ impl CStrThin {
     /// let s = cstr!("foobar");
     /// assert_eq!(s.to_str(), Ok("foobar"));
     /// ```
-    pub fn to_str(&self) -> Result<&str, core::str::Utf8Error> {
+    pub fn to_str(self) -> Result<&'a str, core::str::Utf8Error> {
         core::str::from_utf8(self.to_bytes())
-    }
-
-    // fn cmp_ignore_case_impl(&self, other: &Self) -> Ordering {
-    //     let a = self.bytes_with_nul().map(|c| c.to_ascii_lowercase());
-    //     let b = other.bytes_with_nul().map(|c| c.to_ascii_lowercase());
-    //     core::iter::zip(a, b)
-    //         .find_map(|(a, b)| match a.cmp(&b) {
-    //             Ordering::Equal => None,
-    //             x => Some(x),
-    //         })
-    //         .unwrap_or(Ordering::Equal)
-    // }
-
-    fn cmp_ignore_case_impl(&self, other: &Self) -> Ordering {
-        match unsafe { ffi::strcasecmp(self.as_ptr(), other.as_ptr()) } {
-            x if x > 0 => Ordering::Greater,
-            x if x < 0 => Ordering::Less,
-            _ => Ordering::Equal,
-        }
     }
 
     /// Compares two C strings ignoring case.
@@ -413,8 +394,12 @@ impl CStrThin {
     /// let s2 = cstr!("HELLO");
     /// assert_eq!(s1.cmp_ignore_case(s2), Ordering::Equal);
     /// ```
-    pub fn cmp_ignore_case(&self, other: &Self) -> Ordering {
-        self.cmp_ignore_case_impl(other)
+    pub fn cmp_ignore_case(self, other: Self) -> Ordering {
+        match unsafe { ffi::strcasecmp(self.as_ptr(), other.as_ptr()) } {
+            x if x > 0 => Ordering::Greater,
+            x if x < 0 => Ordering::Less,
+            _ => Ordering::Equal,
+        }
     }
 
     /// Checks that two C strings are an case-insensitive match.
@@ -426,9 +411,9 @@ impl CStrThin {
     ///
     /// let s1 = cstr!("foobar");
     /// let s2 = cstr!("fooBAR");
-    /// assert!(s1.eq_ignore_case(&s2));
+    /// assert!(s1.eq_ignore_case(s2));
     /// ```
-    pub fn eq_ignore_case(&self, other: &Self) -> bool {
+    pub fn eq_ignore_case(self, other: Self) -> bool {
         self.cmp_ignore_case(other).is_eq()
     }
 
@@ -448,7 +433,7 @@ impl CStrThin {
     /// assert_eq!(s.find(cstr!("nonzero")), Some(26));
     /// assert_eq!(s.find(cstr!("value")), Some(64));
     /// ```
-    pub fn find(&self, pat: &Self) -> Option<usize> {
+    pub fn find(self, pat: Self) -> Option<usize> {
         // TODO: add Pattern trait
         match unsafe { ffi::strstr(self.as_ptr(), pat.as_ptr()) } {
             p if p.is_null() => None,
@@ -470,7 +455,7 @@ impl CStrThin {
     /// assert!(bananas.contains(cstr!("nana")));
     /// assert!(!bananas.contains(cstr!("apples")));
     /// ```
-    pub fn contains(&self, pat: &Self) -> bool {
+    pub fn contains(self, pat: Self) -> bool {
         self.find(pat).is_some()
     }
 
@@ -488,84 +473,91 @@ impl CStrThin {
     /// assert!(bananas.starts_with(cstr!("bana")));
     /// assert!(!bananas.starts_with(cstr!("nana")));
     /// ```
-    pub fn starts_with(&self, pat: &Self) -> bool {
-        matches!(self.find(pat), Some(0))
+    pub fn starts_with(self, pat: Self) -> bool {
+        for (s, p) in self.bytes_with_nul().zip(pat.bytes_with_nul()) {
+            if p == b'\0' {
+                return true;
+            } else if s != p || s == b'\0' {
+                return false;
+            }
+        }
+        unreachable!();
     }
 }
 
-impl Default for &CStrThin {
+impl Default for CStrThin<'_> {
     fn default() -> Self {
-        unsafe { CStrThin::from_ptr(b"\0".as_ptr().cast()) }
+        unsafe { CStrThin::from_ptr(EMPTY.as_ptr()) }
     }
 }
 
-impl PartialEq for CStrThin {
+impl PartialEq for CStrThin<'_> {
     fn eq(&self, other: &Self) -> bool {
         self.cmp(other).is_eq()
     }
 }
 
-impl PartialEq<CStr> for CStrThin {
-    fn eq(&self, other: &CStr) -> bool {
-        self.cmp(other.into()).is_eq()
+impl PartialEq<&CStr> for CStrThin<'_> {
+    fn eq(&self, other: &&CStr) -> bool {
+        self.eq(&other.as_thin())
     }
 }
 
-impl PartialEq<CStrThin> for CStr {
+impl PartialEq<CStrThin<'_>> for CStr {
     fn eq(&self, other: &CStrThin) -> bool {
-        <&CStrThin>::from(self).cmp(other).is_eq()
+        self.as_thin().eq(other)
     }
 }
 
 #[cfg(feature = "alloc")]
-impl PartialEq<CString> for CStrThin {
+impl PartialEq<CString> for CStrThin<'_> {
     fn eq(&self, other: &CString) -> bool {
-        self.cmp(other.into()).is_eq()
+        self.eq(&other.as_thin())
     }
 }
 
 #[cfg(feature = "alloc")]
-impl PartialEq<CStrThin> for CString {
+impl PartialEq<CStrThin<'_>> for CString {
     fn eq(&self, other: &CStrThin) -> bool {
-        <&CStrThin>::from(self).cmp(other).is_eq()
+        self.as_thin().eq(other)
     }
 }
 
-impl Eq for CStrThin {}
+impl Eq for CStrThin<'_> {}
 
-impl PartialOrd for CStrThin {
+impl PartialOrd for CStrThin<'_> {
     fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
         Some(self.cmp(other))
     }
 }
 
-impl PartialOrd<CStr> for CStrThin {
-    fn partial_cmp(&self, other: &CStr) -> Option<Ordering> {
-        Some(self.cmp(other.into()))
+impl PartialOrd<&CStr> for CStrThin<'_> {
+    fn partial_cmp(&self, other: &&CStr) -> Option<Ordering> {
+        self.partial_cmp(&other.as_thin())
     }
 }
 
-impl PartialOrd<CStrThin> for CStr {
+impl PartialOrd<CStrThin<'_>> for CStr {
     fn partial_cmp(&self, other: &CStrThin) -> Option<Ordering> {
-        Some(<&CStrThin>::from(self).cmp(other))
+        self.as_thin().partial_cmp(other)
     }
 }
 
 #[cfg(feature = "alloc")]
-impl PartialOrd<CString> for CStrThin {
+impl PartialOrd<CString> for CStrThin<'_> {
     fn partial_cmp(&self, other: &CString) -> Option<Ordering> {
-        Some(self.cmp(other.into()))
+        self.partial_cmp(&other.as_thin())
     }
 }
 
 #[cfg(feature = "alloc")]
-impl PartialOrd<CStrThin> for CString {
+impl PartialOrd<CStrThin<'_>> for CString {
     fn partial_cmp(&self, other: &CStrThin) -> Option<Ordering> {
-        Some(<&CStrThin>::from(self).cmp(other))
+        self.as_thin().partial_cmp(other)
     }
 }
 
-impl Ord for CStrThin {
+impl Ord for CStrThin<'_> {
     fn cmp(&self, other: &Self) -> core::cmp::Ordering {
         match unsafe { ffi::strcmp(self.as_ptr(), other.as_ptr()) } {
             x if x > 0 => Ordering::Greater,
@@ -575,58 +567,33 @@ impl Ord for CStrThin {
     }
 }
 
-impl<'a> From<&'a CStr> for &'a CStrThin {
+impl<'a> From<&'a CStr> for CStrThin<'a> {
     fn from(value: &'a CStr) -> Self {
         unsafe { CStrThin::from_ptr(value.as_ptr()) }
     }
 }
 
-impl<'a> From<&'a CStrThin> for &'a CStr {
-    fn from(value: &'a CStrThin) -> Self {
+impl<'a> From<CStrThin<'a>> for &'a CStr {
+    fn from(value: CStrThin<'a>) -> Self {
         unsafe { CStr::from_ptr(value.as_ptr()) }
     }
 }
 
 #[cfg(feature = "alloc")]
-impl<'a> From<&'a CString> for &'a CStrThin {
+impl<'a> From<&'a CString> for CStrThin<'a> {
     fn from(value: &'a CString) -> Self {
         value.as_c_str().into()
     }
 }
 
 #[cfg(feature = "alloc")]
-impl From<&'_ CStrThin> for CString {
-    fn from(value: &CStrThin) -> Self {
+impl From<CStrThin<'_>> for CString {
+    fn from(value: CStrThin) -> Self {
         unsafe { CString::from_vec_unchecked(value.to_bytes_with_nul().to_vec()) }
     }
 }
 
-impl AsRef<[u8]> for &CStrThin {
-    fn as_ref(&self) -> &[u8] {
-        self.to_bytes()
-    }
-}
-
-impl AsRef<CStrThin> for CStrThin {
-    fn as_ref(&self) -> &CStrThin {
-        self
-    }
-}
-
-impl AsRef<CStrThin> for CStr {
-    fn as_ref(&self) -> &CStrThin {
-        self.into()
-    }
-}
-
-#[cfg(feature = "alloc")]
-impl AsRef<CStrThin> for CString {
-    fn as_ref(&self) -> &CStrThin {
-        self.into()
-    }
-}
-
-impl fmt::Display for CStrThin {
+impl fmt::Display for CStrThin<'_> {
     fn fmt(&self, fmt: &mut fmt::Formatter) -> fmt::Result {
         for i in self.chars() {
             fmt.write_char(i)?;
@@ -635,7 +602,7 @@ impl fmt::Display for CStrThin {
     }
 }
 
-impl fmt::Debug for CStrThin {
+impl fmt::Debug for CStrThin<'_> {
     fn fmt(&self, fmt: &mut fmt::Formatter) -> fmt::Result {
         fmt.write_char('"')?;
         for i in self.chars() {
@@ -645,9 +612,9 @@ impl fmt::Debug for CStrThin {
     }
 }
 
-impl Hash for CStrThin {
+impl Hash for CStrThin<'_> {
     fn hash<H: Hasher>(&self, state: &mut H) {
-        self.bytes().for_each(|i| i.hash(state));
+        self.bytes().for_each(|i| state.write_u8(i));
     }
 }
 
@@ -657,11 +624,11 @@ impl Hash for CStrThin {
 /// See its documentation for more.
 pub struct Bytes<'a> {
     ptr: *const c_char,
-    phantom: PhantomData<&'a CStrThin>,
+    phantom: PhantomData<&'a ()>,
 }
 
-impl Bytes<'_> {
-    const fn new(s: &CStrThin) -> Self {
+impl<'a> Bytes<'a> {
+    const fn new(s: CStrThin<'a>) -> Self {
         Self {
             ptr: s.as_ptr(),
             phantom: PhantomData,
@@ -689,11 +656,11 @@ impl Iterator for Bytes<'_> {
 /// See its documentation for more.
 pub struct BytesWithNul<'a> {
     ptr: *const c_char,
-    phantom: PhantomData<&'a CStrThin>,
+    phantom: PhantomData<&'a ()>,
 }
 
-impl BytesWithNul<'_> {
-    const fn new(s: &CStrThin) -> Self {
+impl<'a> BytesWithNul<'a> {
+    const fn new(s: CStrThin<'a>) -> Self {
         Self {
             ptr: s.as_ptr(),
             phantom: PhantomData,
@@ -734,7 +701,7 @@ pub struct Chars<'a> {
 }
 
 impl<'a> Chars<'a> {
-    fn new(s: &'a CStrThin) -> Self {
+    const fn new(s: CStrThin<'a>) -> Self {
         Self { bytes: s.bytes() }
     }
 
@@ -755,7 +722,7 @@ impl<'a> Chars<'a> {
     /// chars.next();
     /// assert_eq!(chars.as_thin().to_bytes(), b"");
     /// ```
-    pub fn as_thin(&self) -> &'a CStrThin {
+    pub fn as_thin(&self) -> CStrThin<'a> {
         unsafe { CStrThin::from_ptr(self.bytes.ptr) }
     }
 }
@@ -873,5 +840,17 @@ mod tests {
         assert_eq!(it.next(), Some(char::REPLACEMENT_CHARACTER));
         assert_eq!(it.next(), Some('2'));
         assert_eq!(it.next(), None);
+    }
+
+    #[test]
+    fn starts_with() {
+        assert!(cstr!("").starts_with(cstr!("")));
+        assert!(cstr!("123").starts_with(cstr!("")));
+        assert!(cstr!("123").starts_with(cstr!("1")));
+        assert!(cstr!("123").starts_with(cstr!("123")));
+        assert!(cstr!("123abc").starts_with(cstr!("123")));
+        assert!(cstr!("123abc").starts_with(cstr!("123abc")));
+        assert!(!cstr!("123abc").starts_with(cstr!("abc")));
+        assert!(!cstr!("1").starts_with(cstr!("123")));
     }
 }

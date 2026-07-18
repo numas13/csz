@@ -20,7 +20,12 @@ mod slice;
 mod thin;
 mod utils;
 
-pub use crate::{array::*, cursor::*, ext_cstr::*, owned::*, slice::*, thin::*};
+pub use crate::array::*;
+pub use crate::cursor::*;
+pub use crate::ext_cstr::*;
+pub use crate::owned::*;
+pub use crate::slice::*;
+pub use crate::thin::*;
 
 /// An error indicating that no nul byte was present or that a byte slice contains interior nul
 /// bytes.

@@ -1,15 +1,18 @@
 use core::{
-    borrow::Borrow,
     cmp::Ordering,
     ffi::{c_char, CStr},
     fmt,
     hash::{Hash, Hasher},
     mem::{self, MaybeUninit},
-    ops::Deref,
     ptr, slice,
 };
 
-use crate::{macros::const_assert_size_eq, utils::memchr, CStrThin, Cursor, NulError};
+use crate::{
+    macros::{const_assert_size_eq, delegate_thin},
+    thin::EMPTY,
+    utils::memchr,
+    CStrExt, CStrThin, Cursor, NulError,
+};
 
 /// A borrowed C string in a byte slice.
 ///
@@ -253,11 +256,11 @@ impl CStrSlice {
     /// let mut s = CStrArray::<32>::try_from("hello").unwrap();
     /// assert_eq!(s.as_thin(), cstr!("hello"));
     /// ```
-    pub const fn as_thin(&self) -> &CStrThin {
+    pub const fn as_thin(&self) -> CStrThin<'_> {
         let ptr = if self.capacity() > 0 {
             self.bytes.as_ptr().cast()
         } else {
-            [0].as_ptr()
+            EMPTY.as_ptr()
         };
         unsafe { CStrThin::from_ptr(ptr) }
     }
@@ -369,39 +372,27 @@ impl CStrSlice {
     pub unsafe fn inner_slice_mut(&mut self) -> &mut [MaybeUninit<u8>] {
         &mut self.bytes
     }
-}
 
-impl Deref for CStrSlice {
-    type Target = CStrThin;
-
-    fn deref(&self) -> &Self::Target {
-        self.as_thin()
-    }
-}
-
-impl AsRef<CStrThin> for CStrSlice {
-    fn as_ref(&self) -> &CStrThin {
-        self.as_thin()
-    }
+    delegate_thin!();
 }
 
 impl Eq for CStrSlice {}
 
 impl PartialEq for CStrSlice {
     fn eq(&self, other: &Self) -> bool {
-        self.as_thin().eq(other.as_thin())
+        self.as_thin().eq(&other.as_thin())
     }
 }
 
-impl PartialEq<CStrThin> for CStrSlice {
+impl PartialEq<CStrThin<'_>> for CStrSlice {
     fn eq(&self, other: &CStrThin) -> bool {
         self.as_thin().eq(other)
     }
 }
 
-impl PartialEq<CStr> for CStrSlice {
-    fn eq(&self, other: &CStr) -> bool {
-        self.as_thin().eq(<&CStrThin>::from(other))
+impl PartialEq<&CStr> for CStrSlice {
+    fn eq(&self, other: &&CStr) -> bool {
+        self.as_thin().eq(&other.as_thin())
     }
 }
 
@@ -411,44 +402,38 @@ impl PartialOrd for CStrSlice {
     }
 }
 
-impl PartialOrd<CStrThin> for CStrSlice {
+impl PartialOrd<CStrThin<'_>> for CStrSlice {
     fn partial_cmp(&self, other: &CStrThin) -> Option<Ordering> {
-        Some(self.as_thin().cmp(other))
+        self.as_thin().partial_cmp(other)
     }
 }
 
-impl PartialOrd<CStr> for CStrSlice {
-    fn partial_cmp(&self, other: &CStr) -> Option<Ordering> {
-        Some(self.as_thin().cmp(<&CStrThin>::from(other)))
+impl PartialOrd<&CStr> for CStrSlice {
+    fn partial_cmp(&self, other: &&CStr) -> Option<Ordering> {
+        self.as_thin().partial_cmp(&other.as_thin())
     }
 }
 
 impl Ord for CStrSlice {
     fn cmp(&self, other: &Self) -> core::cmp::Ordering {
-        self.as_thin().cmp(other)
+        self.as_thin().cmp(&other.as_thin())
     }
 }
 
 impl fmt::Display for CStrSlice {
     fn fmt(&self, fmt: &mut fmt::Formatter) -> fmt::Result {
-        fmt::Display::fmt(self.as_thin(), fmt)
+        fmt::Display::fmt(&self.as_thin(), fmt)
     }
 }
 
 impl fmt::Debug for CStrSlice {
     fn fmt(&self, fmt: &mut fmt::Formatter) -> fmt::Result {
-        fmt::Debug::fmt(self.as_thin(), fmt)
-    }
-}
-
-impl Borrow<CStrThin> for CStrSlice {
-    fn borrow(&self) -> &CStrThin {
-        self.as_thin()
+        fmt::Debug::fmt(&self.as_thin(), fmt)
     }
 }
 
 impl Hash for CStrSlice {
     fn hash<H: Hasher>(&self, state: &mut H) {
-        self.bytes().for_each(|i| i.hash(state));
+        self.as_thin().hash(state);
     }
 }

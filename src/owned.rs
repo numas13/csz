@@ -1,18 +1,18 @@
 use core::{
-    borrow::Borrow,
     cmp::Ordering,
     ffi::{c_char, CStr},
     fmt,
     hash::{Hash, Hasher},
     mem,
-    ops::Deref,
     ptr::{self, NonNull},
 };
 
-#[cfg(feature = "alloc")]
-use alloc::borrow::ToOwned;
-
-use crate::{ffi, macros::const_assert_size_eq, utils::memchr, CStrArray, CStrThin, NulError};
+use crate::{
+    ffi,
+    macros::{const_assert_size_eq, delegate_thin},
+    utils::memchr,
+    CStrArray, CStrExt, CStrThin, NulError,
+};
 
 /// An owned C string allocated using C `malloc`.
 ///
@@ -26,7 +26,7 @@ use crate::{ffi, macros::const_assert_size_eq, utils::memchr, CStrArray, CStrThi
 ///
 /// let mut s = CStringThin::from(cstr!("string"));
 /// s.push_c_str(cstr!(" in heap"));
-/// assert_eq!(s.as_c_str(), cstr!("string in heap"));
+/// assert_eq!(s.as_thin(), cstr!("string in heap"));
 /// unsafe {
 ///     take_ownership(Some(s));
 /// }
@@ -172,9 +172,9 @@ impl CStringThin {
     /// use csz::CStringThin;
     ///
     /// let s = CStringThin::try_from("hello").unwrap();
-    /// assert_eq!(s.as_c_str().to_bytes(), b"hello");
+    /// assert_eq!(s.as_thin().to_bytes(), b"hello");
     /// ```
-    pub const fn as_c_str(&self) -> &CStrThin {
+    pub const fn as_thin(&self) -> CStrThin<'_> {
         unsafe { CStrThin::from_ptr(self.ptr.as_ptr()) }
     }
 
@@ -228,9 +228,11 @@ impl CStringThin {
     /// Allocate space and copy a C string to the end of this string.
     ///
     /// See documentation for [CStringThin::push_bytes].
-    pub fn push_c_str(&mut self, s: &CStrThin) -> Result<(), NulError> {
+    pub fn push_c_str(&mut self, s: CStrThin) -> Result<(), NulError> {
         self.push_bytes(s.to_bytes())
     }
+
+    delegate_thin!();
 }
 
 impl Default for CStringThin {
@@ -239,22 +241,8 @@ impl Default for CStringThin {
     }
 }
 
-impl Deref for CStringThin {
-    type Target = CStrThin;
-
-    fn deref(&self) -> &Self::Target {
-        unsafe { CStrThin::from_ptr(self.ptr.as_ptr()) }
-    }
-}
-
-impl AsRef<CStrThin> for CStringThin {
-    fn as_ref(&self) -> &CStrThin {
-        self
-    }
-}
-
-impl From<&CStrThin> for CStringThin {
-    fn from(value: &CStrThin) -> Self {
+impl From<CStrThin<'_>> for CStringThin {
+    fn from(value: CStrThin) -> Self {
         unsafe { Self::from_bytes_with_nul_unchecked(value.to_bytes_with_nul()) }
     }
 }
@@ -286,33 +274,13 @@ impl Drop for CStringThin {
 
 impl fmt::Display for CStringThin {
     fn fmt(&self, fmt: &mut fmt::Formatter) -> fmt::Result {
-        fmt::Display::fmt(self.as_c_str(), fmt)
+        fmt::Display::fmt(&self.as_thin(), fmt)
     }
 }
 
 impl fmt::Debug for CStringThin {
     fn fmt(&self, fmt: &mut fmt::Formatter) -> fmt::Result {
-        fmt::Debug::fmt(self.as_c_str(), fmt)
-    }
-}
-
-impl Eq for CStringThin {}
-
-impl PartialEq for CStringThin {
-    fn eq(&self, other: &Self) -> bool {
-        self.as_c_str().eq(other.as_c_str())
-    }
-}
-
-impl PartialEq<CStrThin> for CStringThin {
-    fn eq(&self, other: &CStrThin) -> bool {
-        self.as_c_str().eq(other)
-    }
-}
-
-impl PartialEq<CStringThin> for CStrThin {
-    fn eq(&self, other: &CStringThin) -> bool {
-        self.eq(other.as_c_str())
+        fmt::Debug::fmt(&self.as_thin(), fmt)
     }
 }
 
@@ -322,15 +290,35 @@ impl<const N: usize> From<&'_ CStrArray<N>> for CStringThin {
     }
 }
 
-impl PartialEq<CStr> for CStringThin {
-    fn eq(&self, other: &CStr) -> bool {
-        self.as_c_str().eq(<&CStrThin>::from(other))
+impl Eq for CStringThin {}
+
+impl PartialEq for CStringThin {
+    fn eq(&self, other: &Self) -> bool {
+        self.as_thin().eq(&other.as_thin())
+    }
+}
+
+impl PartialEq<CStrThin<'_>> for CStringThin {
+    fn eq(&self, other: &CStrThin) -> bool {
+        self.as_thin().eq(other)
+    }
+}
+
+impl PartialEq<CStringThin> for CStrThin<'_> {
+    fn eq(&self, other: &CStringThin) -> bool {
+        self.eq(&other.as_thin())
+    }
+}
+
+impl PartialEq<&CStr> for CStringThin {
+    fn eq(&self, other: &&CStr) -> bool {
+        self.as_thin().eq(&other.as_thin())
     }
 }
 
 impl PartialEq<CStringThin> for CStr {
     fn eq(&self, other: &CStringThin) -> bool {
-        <&CStrThin>::from(self).eq(other)
+        self.as_thin().eq(other)
     }
 }
 
@@ -340,54 +328,39 @@ impl PartialOrd for CStringThin {
     }
 }
 
-impl PartialOrd<CStrThin> for CStringThin {
+impl PartialOrd<CStrThin<'_>> for CStringThin {
     fn partial_cmp(&self, other: &CStrThin) -> Option<Ordering> {
-        Some(self.as_c_str().cmp(other))
+        self.as_thin().partial_cmp(other)
     }
 }
 
-impl PartialOrd<CStringThin> for CStrThin {
+impl PartialOrd<CStringThin> for CStrThin<'_> {
     fn partial_cmp(&self, other: &CStringThin) -> Option<Ordering> {
-        Some(self.cmp(other))
+        self.partial_cmp(&other.as_thin())
     }
 }
 
-impl PartialOrd<CStr> for CStringThin {
-    fn partial_cmp(&self, other: &CStr) -> Option<Ordering> {
-        Some(self.as_c_str().cmp(<&CStrThin>::from(other)))
+impl PartialOrd<&CStr> for CStringThin {
+    fn partial_cmp(&self, other: &&CStr) -> Option<Ordering> {
+        self.as_thin().partial_cmp(&other.as_thin())
     }
 }
 
 impl PartialOrd<CStringThin> for CStr {
     fn partial_cmp(&self, other: &CStringThin) -> Option<Ordering> {
-        Some(<&CStrThin>::from(self).cmp(other.as_c_str()))
+        self.as_thin().partial_cmp(&other.as_thin())
     }
 }
 
 impl Ord for CStringThin {
     fn cmp(&self, other: &Self) -> Ordering {
-        self.as_c_str().cmp(other.as_c_str())
-    }
-}
-
-impl Borrow<CStrThin> for CStringThin {
-    fn borrow(&self) -> &CStrThin {
-        self.as_c_str()
+        self.as_thin().cmp(&other.as_thin())
     }
 }
 
 impl Hash for CStringThin {
     fn hash<H: Hasher>(&self, state: &mut H) {
-        self.bytes().for_each(|i| i.hash(state));
-    }
-}
-
-#[cfg(feature = "alloc")]
-impl ToOwned for CStrThin {
-    type Owned = CStringThin;
-
-    fn to_owned(&self) -> Self::Owned {
-        self.into()
+        self.as_thin().hash(state);
     }
 }
 
@@ -403,7 +376,7 @@ mod tests {
     fn from_cstr() {
         let s = cstr!("foobar");
         let b = CStringThin::from(s);
-        assert_eq!(&*b, s);
+        assert_eq!(b, s);
     }
 
     #[test]
@@ -434,18 +407,11 @@ mod tests {
         let s3 = CStrThin::from_bytes_with_nul(b"foobar\0").unwrap();
 
         assert!(s1 == s2);
-        assert!(s1 == *s3);
+        assert!(s1 == s3);
         assert!(s2 == s1);
         assert!(s1 >= s2);
-        assert!(s1 >= *s3);
+        assert!(s1 >= s3);
         assert!(s2 >= s1);
-    }
-
-    #[test]
-    fn borrow() {
-        let b = CStringThin::try_from("123abc").unwrap();
-        let s: &CStrThin = b.borrow();
-        assert_eq!(s.to_bytes(), b"123abc");
     }
 
     #[test]
@@ -461,12 +427,5 @@ mod tests {
         let s2 = CStrThin::from_bytes_with_nul(b"foobar\0").unwrap();
 
         assert_eq!(hash(&s1), hash(&s2));
-    }
-
-    #[cfg(feature = "alloc")]
-    #[test]
-    fn to_owned() {
-        let s = cstr!("hello");
-        let _: crate::CStringThin = s.to_owned();
     }
 }

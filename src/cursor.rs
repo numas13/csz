@@ -1,4 +1,5 @@
 use core::{
+    ffi::CStr,
     fmt,
     mem::{self, MaybeUninit},
     ptr,
@@ -232,11 +233,28 @@ impl<'a> Cursor<'a> {
     ///
     /// let mut bytes = [b'x'; 8];
     /// let mut cur = Cursor::new(&mut bytes, 0);
-    /// cur.write_c_str(cstr!("hello")).unwrap();
+    /// cur.write_thin(cstr!("hello")).unwrap();
     /// cur.finish();
     /// assert_eq!(bytes, *b"hello\0xx");
     /// ```
-    pub fn write_c_str(&mut self, s: &CStrThin) -> Result<(), CursorError> {
+    pub fn write_thin(&mut self, s: CStrThin) -> Result<(), CursorError> {
+        unsafe { self.write_bytes_unchecked(s.to_bytes()) }
+    }
+
+    /// Writes a given C string into this cursor.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use csz::{Cursor, cstr};
+    ///
+    /// let mut bytes = [b'x'; 8];
+    /// let mut cur = Cursor::new(&mut bytes, 0);
+    /// cur.write_c_str(c"hello").unwrap();
+    /// cur.finish();
+    /// assert_eq!(bytes, *b"hello\0xx");
+    /// ```
+    pub fn write_c_str(&mut self, s: &CStr) -> Result<(), CursorError> {
         unsafe { self.write_bytes_unchecked(s.to_bytes()) }
     }
 

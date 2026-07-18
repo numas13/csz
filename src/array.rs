@@ -9,7 +9,8 @@ use core::{
 };
 
 use crate::{
-    macros::const_assert_size_eq, utils::memchr, CStrSlice, CStrThin, CursorError, NulError,
+    macros::const_assert_size_eq, utils::memchr, CStrExt, CStrSlice, CStrThin, CursorError,
+    NulError,
 };
 
 /// An owned C string with a fixed-size capacity.
@@ -192,18 +193,24 @@ impl<const N: usize> DerefMut for CStrArray<N> {
     }
 }
 
-impl<const N: usize> AsRef<CStrThin> for CStrArray<N> {
-    fn as_ref(&self) -> &CStrThin {
-        self.as_thin()
+impl<const N: usize> AsRef<CStrSlice> for CStrArray<N> {
+    fn as_ref(&self) -> &CStrSlice {
+        self.as_slice()
     }
 }
 
-impl<const N: usize> TryFrom<&CStrThin> for CStrArray<N> {
+impl<const N: usize> AsMut<CStrSlice> for CStrArray<N> {
+    fn as_mut(&mut self) -> &mut CStrSlice {
+        self.as_slice_mut()
+    }
+}
+
+impl<const N: usize> TryFrom<CStrThin<'_>> for CStrArray<N> {
     type Error = CursorError;
 
-    fn try_from(value: &CStrThin) -> Result<Self, Self::Error> {
+    fn try_from(value: CStrThin) -> Result<Self, Self::Error> {
         let mut s = Self::new();
-        s.cursor().write_c_str(value)?;
+        s.cursor().write_thin(value)?;
         Ok(s)
     }
 }
@@ -212,7 +219,7 @@ impl<const N: usize> TryFrom<&CStr> for CStrArray<N> {
     type Error = CursorError;
 
     fn try_from(value: &CStr) -> Result<Self, Self::Error> {
-        Self::try_from(<&CStrThin>::from(value))
+        Self::try_from(value.as_thin())
     }
 }
 
@@ -232,19 +239,19 @@ impl<const N: usize> Eq for CStrArray<N> {}
 
 impl<const N: usize> PartialEq for CStrArray<N> {
     fn eq(&self, other: &Self) -> bool {
-        self.as_thin().eq(other.as_thin())
+        self.as_thin().eq(&other.as_thin())
     }
 }
 
-impl<const N: usize> PartialEq<CStrThin> for CStrArray<N> {
+impl<const N: usize> PartialEq<CStrThin<'_>> for CStrArray<N> {
     fn eq(&self, other: &CStrThin) -> bool {
         self.as_thin().eq(other)
     }
 }
 
-impl<const N: usize> PartialEq<CStr> for CStrArray<N> {
-    fn eq(&self, other: &CStr) -> bool {
-        self.as_thin().eq(<&CStrThin>::from(other))
+impl<const N: usize> PartialEq<&CStr> for CStrArray<N> {
+    fn eq(&self, other: &&CStr) -> bool {
+        self.as_thin().eq(&other.as_thin())
     }
 }
 
@@ -254,39 +261,39 @@ impl<const N: usize> PartialOrd for CStrArray<N> {
     }
 }
 
-impl<const N: usize> PartialOrd<CStrThin> for CStrArray<N> {
+impl<const N: usize> PartialOrd<CStrThin<'_>> for CStrArray<N> {
     fn partial_cmp(&self, other: &CStrThin) -> Option<Ordering> {
-        Some(self.as_thin().cmp(other))
+        self.as_thin().partial_cmp(other)
     }
 }
 
-impl<const N: usize> PartialOrd<CStr> for CStrArray<N> {
-    fn partial_cmp(&self, other: &CStr) -> Option<Ordering> {
-        Some(self.as_thin().cmp(<&CStrThin>::from(other)))
+impl<const N: usize> PartialOrd<&CStr> for CStrArray<N> {
+    fn partial_cmp(&self, other: &&CStr) -> Option<Ordering> {
+        self.as_thin().partial_cmp(&other.as_thin())
     }
 }
 
 impl<const N: usize> Ord for CStrArray<N> {
     fn cmp(&self, other: &Self) -> core::cmp::Ordering {
-        self.as_thin().cmp(other)
+        self.as_thin().cmp(&other.as_thin())
     }
 }
 
 impl<const N: usize> fmt::Display for CStrArray<N> {
     fn fmt(&self, fmt: &mut fmt::Formatter) -> fmt::Result {
-        fmt::Display::fmt(self.as_thin(), fmt)
+        fmt::Display::fmt(&self.as_thin(), fmt)
     }
 }
 
 impl<const N: usize> fmt::Debug for CStrArray<N> {
     fn fmt(&self, fmt: &mut fmt::Formatter) -> fmt::Result {
-        fmt::Debug::fmt(self.as_thin(), fmt)
+        fmt::Debug::fmt(&self.as_thin(), fmt)
     }
 }
 
-impl<const N: usize> Borrow<CStrThin> for CStrArray<N> {
-    fn borrow(&self) -> &CStrThin {
-        self.as_thin()
+impl<const N: usize> Borrow<CStrSlice> for CStrArray<N> {
+    fn borrow(&self) -> &CStrSlice {
+        self.as_slice()
     }
 }
 
@@ -314,7 +321,7 @@ mod tests {
     #[test]
     fn borrow() {
         let a = CStrArray::<64>::try_from("test").unwrap();
-        let s: &CStrThin = a.borrow();
+        let s: &CStrSlice = a.borrow();
         assert_eq!(s.to_bytes(), b"test");
     }
 }
